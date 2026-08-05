@@ -86,8 +86,37 @@ interface RespuestaToken {
   error_description?: string
 }
 
+/**
+ * `fetch` sólo tira TypeError cuando la request no llegó a completarse: no hubo
+ * respuesta HTTP que leer. El mensaje del browser ("Failed to fetch",
+ * "NetworkError") no dice por qué, así que lo traducimos a algo accionable.
+ */
+export class ErrorRedIOL extends Error {
+  readonly causaOriginal: string
+
+  constructor(causaOriginal: string) {
+    super(
+      'No se pudo llegar a la API de IOL: el navegador cortó la conexión antes de recibir respuesta ' +
+        `(${causaOriginal}). No es un problema de usuario o contraseña. ` +
+        'Las causas habituales son una extensión que bloquea pedidos (adblock, antitracking, ' +
+        'privacidad), una VPN o proxy de red, un antivirus que inspecciona HTTPS, o que Cloudflare ' +
+        'esté desafiando a tu navegador. Probá el botón "Probar conexión" para ver el detalle.',
+    )
+    this.name = 'ErrorRedIOL'
+    this.causaOriginal = causaOriginal
+  }
+}
+
+async function fetchIOL(url: string, init?: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, init)
+  } catch (e) {
+    throw new ErrorRedIOL(e instanceof Error ? e.message : String(e))
+  }
+}
+
 async function pedirToken(cuerpo: URLSearchParams): Promise<RespuestaToken> {
-  const r = await fetch(`${BASE}/token`, {
+  const r = await fetchIOL(`${BASE}/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: cuerpo.toString(),
@@ -102,7 +131,8 @@ async function pedirToken(cuerpo: URLSearchParams): Promise<RespuestaToken> {
     const detalle = json.error_description || json.error || `HTTP ${r.status}`
     throw new Error(
       r.status === 400 || r.status === 401
-        ? `IOL rechazó las credenciales (${detalle}).`
+        ? `IOL rechazó el login (${detalle}). Revisá usuario y contraseña; si la cuenta tiene ` +
+          'segundo factor activado, la API puede no aceptar este método de autenticación.'
         : `No se pudo autenticar contra IOL: ${detalle}`,
     )
   }
@@ -162,7 +192,7 @@ async function iolGet<T>(path: string): Promise<T> {
   if (!token) throw new Error('No hay sesión de IOL activa.')
 
   const pedir = (t: string) =>
-    fetch(`${BASE}${path}`, {
+    fetchIOL(`${BASE}${path}`, {
       headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' },
     })
 
@@ -174,6 +204,84 @@ async function iolGet<T>(path: string): Promise<T> {
   }
   if (!r.ok) throw new Error(`IOL respondió ${r.status} en ${path}`)
   return (await r.json()) as T
+}
+
+/* ------------------------------------------------------------------ */
+/* Diagnóstico                                                        */
+/* ------------------------------------------------------------------ */
+
+export interface PasoDiagnostico {
+  paso: string
+  ok: boolean
+  detalle: string
+}
+
+/**
+ * Prueba capa por capa la conexión con IOL, SIN usar credenciales reales:
+ * manda un usuario y contraseña inexistentes a propósito. Un 400 o 401 es el
+ * resultado bueno, porque significa que la request llegó y volvió.
+ *
+ * Sirve para separar tres cosas que desde la UI se ven igual:
+ *   1. el host no es alcanzable (extensión, VPN, proxy, antivirus, DNS);
+ *   2. el host responde pero el navegador bloquea por CORS;
+ *   3. todo llega bien y el problema son las credenciales o el 2FA.
+ */
+export async function iolDiagnostico(): Promise<PasoDiagnostico[]> {
+  const pasos: PasoDiagnostico[] = []
+
+  pasos.push({
+    paso: 'Origen de la página',
+    ok: true,
+    detalle: window.location.origin,
+  })
+
+  // 1) ¿Se puede llegar al host? Un 401 sin cuerpo ya es señal de vida.
+  try {
+    const r = await fetch(`${BASE}/api/v2/estadocuenta`, {
+      headers: { Authorization: 'Bearer diagnostico-sin-token' },
+    })
+    pasos.push({
+      paso: 'Alcanzar api.invertironline.com',
+      ok: true,
+      detalle: `HTTP ${r.status} — el host responde y el navegador pudo leer la respuesta`,
+    })
+  } catch (e) {
+    pasos.push({
+      paso: 'Alcanzar api.invertironline.com',
+      ok: false,
+      detalle: `${e instanceof Error ? e.message : String(e)} — algo entre el navegador y IOL está cortando el pedido (extensión, VPN, proxy, antivirus o DNS)`,
+    })
+    return pasos
+  }
+
+  // 2) ¿Funciona el endpoint de token con credenciales que no existen?
+  try {
+    const r = await fetch(`${BASE}/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        username: 'diagnostico-usuario-inexistente',
+        password: 'diagnostico-clave-inexistente',
+        grant_type: 'password',
+      }).toString(),
+    })
+    const esperado = r.status === 400 || r.status === 401
+    pasos.push({
+      paso: 'POST /token con credenciales falsas',
+      ok: esperado,
+      detalle: esperado
+        ? `HTTP ${r.status} — correcto: IOL rechaza credenciales inventadas. El canal funciona, así que si tu login falla el problema está en las credenciales o en un 2FA de la cuenta.`
+        : `HTTP ${r.status} — respuesta inesperada; pegámela para revisarla.`,
+    })
+  } catch (e) {
+    pasos.push({
+      paso: 'POST /token con credenciales falsas',
+      ok: false,
+      detalle: `${e instanceof Error ? e.message : String(e)} — el host responde para GET pero el POST al token se bloquea. Suele ser Cloudflare desafiando al navegador, o una extensión que filtra formularios de login.`,
+    })
+  }
+
+  return pasos
 }
 
 /* ------------------------------------------------------------------ */

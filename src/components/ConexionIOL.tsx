@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Aviso, Boton, Panel } from '../components/ui'
 import {
+  iolDiagnostico,
   iolEstado,
   iolLimpiarSesion,
   iolLogin,
@@ -8,6 +9,7 @@ import {
   iolPortafolio,
   type ActivoIOL,
   type OperacionIOL,
+  type PasoDiagnostico,
 } from '../lib/iol'
 import { hoyISO } from '../lib/num'
 
@@ -26,6 +28,17 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
   const [ok, setOk] = useState<string | undefined>()
   const [desde, setDesde] = useState('2024-01-01')
   const [hasta, setHasta] = useState(hoyISO())
+  const [diagnostico, setDiagnostico] = useState<PasoDiagnostico[] | null>(null)
+
+  const probar = async () => {
+    setDiagnostico(null)
+    setOcupado('diagnostico')
+    try {
+      setDiagnostico(await iolDiagnostico())
+    } finally {
+      setOcupado(null)
+    }
+  }
 
   const conectar = async () => {
     setError(undefined)
@@ -191,7 +204,15 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
               />
               Recordar sesión en este navegador (guarda sólo el refresh token)
             </label>
-            <div className="flex items-end justify-end">
+            <div className="flex items-end justify-end gap-2">
+              <Boton
+                variante="neutro"
+                type="button"
+                onClick={() => void probar()}
+                disabled={!!ocupado}
+              >
+                {ocupado === 'diagnostico' ? 'Probando…' : 'Probar conexión'}
+              </Boton>
               <Boton variante="primario" type="submit" disabled={!!ocupado}>
                 {ocupado === 'conectando' ? 'Conectando…' : 'Conectar'}
               </Boton>
@@ -201,6 +222,35 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
 
         {error && <Aviso tono="error">{error}</Aviso>}
         {ok && <Aviso tono="ok">{ok}</Aviso>}
+
+        {diagnostico && (
+          <div className="rounded-lg border border-[var(--color-borde)] p-3">
+            <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--color-tenue)]">
+              Diagnóstico de conexión
+            </p>
+            <ul className="space-y-2">
+              {diagnostico.map((p) => (
+                <li key={p.paso} className="flex gap-2 text-xs leading-relaxed">
+                  <span
+                    className={
+                      p.ok ? 'text-[var(--color-verde)]' : 'text-[var(--color-rojo)]'
+                    }
+                  >
+                    {p.ok ? '✓' : '✗'}
+                  </span>
+                  <span>
+                    <strong>{p.paso}:</strong>{' '}
+                    <span className="text-[var(--color-tenue)]">{p.detalle}</span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-[11px] text-[var(--color-tenue)]">
+              La prueba usa un usuario y una contraseña inventados: no toca tu cuenta. Un HTTP 400 o
+              401 es el resultado bueno.
+            </p>
+          </div>
+        )}
       </div>
     </Panel>
   )
