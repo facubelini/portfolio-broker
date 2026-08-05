@@ -284,6 +284,110 @@ export async function iolDiagnostico(): Promise<PasoDiagnostico[]> {
   return pasos
 }
 
+/**
+ * Prueba el login real y reporta la FORMA de la falla, no el resultado.
+ *
+ * Existe porque hay un caso que el diagnóstico con credenciales falsas no puede
+ * distinguir: que la respuesta 401 traiga `access-control-allow-origin` y la 200
+ * no. Si fuera así, el canal se ve perfecto con credenciales inventadas y se
+ * rompe justo cuando el login sale bien.
+ *
+ * La forma de comprobarlo es repetir el mismo pedido en `mode: 'no-cors'`. Ahí
+ * el navegador manda la request igual pero devuelve una respuesta opaca sin
+ * revisar CORS. Si en modo `cors` explota y en `no-cors` no, la request llegó
+ * bien a IOL y lo que falla es el header de la respuesta.
+ *
+ * La contraseña se usa acá y se descarta: no se guarda, no se muestra y no se
+ * manda a ningún lado que no sea IOL. Tampoco guarda la sesión.
+ */
+export async function iolDiagnosticoLogin(
+  usuario: string,
+  password: string,
+): Promise<PasoDiagnostico[]> {
+  const pasos: PasoDiagnostico[] = []
+  const cuerpo = () =>
+    new URLSearchParams({ username: usuario, password, grant_type: 'password' }).toString()
+
+  let corsFallo = false
+
+  // 1) El pedido tal como lo hace la app.
+  try {
+    const r = await fetch(`${BASE}/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: cuerpo(),
+      redirect: 'follow',
+    })
+    pasos.push({
+      paso: 'Login en modo normal (cors)',
+      ok: r.ok,
+      detalle: r.ok
+        ? `HTTP ${r.status} — el login funciona. Si igual falla al conectar, avisame.`
+        : `HTTP ${r.status} — IOL rechazó el login. Revisá usuario y contraseña.`,
+    })
+    if (r.ok) return pasos
+  } catch (e) {
+    corsFallo = true
+    pasos.push({
+      paso: 'Login en modo normal (cors)',
+      ok: false,
+      detalle: `${e instanceof Error ? e.message : String(e)} — el navegador no pudo leer la respuesta.`,
+    })
+  }
+
+  // 2) ¿Es un redirect a otro host? Con 'manual' un redirect no explota.
+  try {
+    const r = await fetch(`${BASE}/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: cuerpo(),
+      redirect: 'manual',
+    })
+    pasos.push({
+      paso: 'Login sin seguir redirects',
+      ok: true,
+      detalle:
+        r.type === 'opaqueredirect'
+          ? 'IOL contesta con un redirect. Esa es la causa: el navegador no puede seguirlo entre dominios distintos.'
+          : `HTTP ${r.status} (tipo ${r.type}) — no hay redirect en el medio.`,
+    })
+  } catch (e) {
+    pasos.push({
+      paso: 'Login sin seguir redirects',
+      ok: false,
+      detalle: `${e instanceof Error ? e.message : String(e)} — tampoco funciona sin seguir redirects.`,
+    })
+  }
+
+  // 3) La prueba decisiva: misma request, sin control de CORS.
+  try {
+    await fetch(`${BASE}/token`, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: cuerpo(),
+    })
+    pasos.push({
+      paso: 'Login sin control de CORS (no-cors)',
+      ok: true,
+      detalle: corsFallo
+        ? 'El pedido llegó a IOL y volvió. Conclusión: el problema NO es de red ni de tus credenciales. ' +
+          'IOL no manda el header access-control-allow-origin en la respuesta exitosa del login, así que ' +
+          'el navegador la bloquea y el token nunca llega a la app. Desde una web estática no hay forma ' +
+          'de sortearlo: hace falta un intermediario propio, o usar la importación por CSV.'
+        : 'El pedido llegó a IOL.',
+    })
+  } catch (e) {
+    pasos.push({
+      paso: 'Login sin control de CORS (no-cors)',
+      ok: false,
+      detalle: `${e instanceof Error ? e.message : String(e)} — el pedido no sale ni siquiera sin control de CORS: acá sí hay algo de red bloqueando (extensión, VPN, proxy o antivirus).`,
+    })
+  }
+
+  return pasos
+}
+
 /* ------------------------------------------------------------------ */
 /* Cotizaciones                                                       */
 /* ------------------------------------------------------------------ */

@@ -43,8 +43,29 @@ Estas son las que definen los números, y todas están cubiertas por pruebas:
 
 ## Conectar con IOL
 
-La API de IOL (`api.invertironline.com`) manda `access-control-allow-origin: *` y responde el
-preflight `OPTIONS`, así que se puede consumir directo desde el navegador sin proxy propio.
+⚠️ **Estado: en verificación.** La API de IOL (`api.invertironline.com`) responde el preflight
+`OPTIONS` y manda `access-control-allow-origin: *`… **pero sólo en las respuestas de error.** Medido
+el 2026-08-05:
+
+| Respuesta | `access-control-allow-origin` |
+| --- | --- |
+| `401` en `/token` y en `/api/v2/*` | sí |
+| `404` en `/api/v2/*` | sí |
+| `405`, `301` | sí |
+| `200` (`/`, `/help`) | **no** |
+
+Si el patrón se confirma también para los `200` de `/api/v2` y de `/token`, entonces desde una web
+estática **el login no se puede completar**: con credenciales inválidas el canal se ve perfecto, y
+justo cuando el login sale bien el navegador bloquea la respuesta y el token nunca llega. El síntoma
+es un `Failed to fetch` que parece un problema de credenciales y no lo es.
+
+Para distinguirlo hay un botón **«Probar conexión»** en el formulario: prueba por capas con
+credenciales inventadas y, si cargaste las tuyas, repite el login en `mode: 'no-cors'`. Si en modo
+normal falla y sin control de CORS no, está confirmado que el problema es el header de la respuesta y
+no la red ni las credenciales.
+
+En ese caso las opciones son un intermediario propio que agregue el header (con el costo de que la
+contraseña pasa por ahí) o la importación por CSV, que cubre lo mismo y no depende de nada de esto.
 
 El único método de autenticación que ofrece es OAuth2 *password grant*: usuario y contraseña de la
 cuenta. **No hay API keys de sólo lectura.** Por eso:

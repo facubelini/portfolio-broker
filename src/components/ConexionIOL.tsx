@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Aviso, Boton, Panel } from '../components/ui'
 import {
   iolDiagnostico,
+  iolDiagnosticoLogin,
   iolEstado,
   iolLimpiarSesion,
   iolLogin,
@@ -32,9 +33,16 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
 
   const probar = async () => {
     setDiagnostico(null)
+    setError(undefined)
     setOcupado('diagnostico')
     try {
-      setDiagnostico(await iolDiagnostico())
+      const base = await iolDiagnostico()
+      // Si además cargaste las credenciales, seguimos con la prueba decisiva:
+      // hay fallas que sólo aparecen cuando el login sale bien.
+      if (usuario.trim() && password) {
+        base.push(...(await iolDiagnosticoLogin(usuario.trim(), password)))
+      }
+      setDiagnostico(base)
     } finally {
       setOcupado(null)
     }
@@ -210,8 +218,13 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
                 type="button"
                 onClick={() => void probar()}
                 disabled={!!ocupado}
+                title="Prueba la conexión paso a paso. Si cargaste usuario y contraseña, también prueba el login real sin guardar la sesión."
               >
-                {ocupado === 'diagnostico' ? 'Probando…' : 'Probar conexión'}
+                {ocupado === 'diagnostico'
+                  ? 'Probando…'
+                  : usuario.trim() && password
+                    ? 'Probar conexión y login'
+                    : 'Probar conexión'}
               </Boton>
               <Boton variante="primario" type="submit" disabled={!!ocupado}>
                 {ocupado === 'conectando' ? 'Conectando…' : 'Conectar'}
@@ -246,8 +259,9 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
               ))}
             </ul>
             <p className="mt-2 text-[11px] text-[var(--color-tenue)]">
-              La prueba usa un usuario y una contraseña inventados: no toca tu cuenta. Un HTTP 400 o
-              401 es el resultado bueno.
+              Los primeros pasos usan un usuario y una contraseña inventados: no tocan tu cuenta, y
+              ahí un HTTP 400 o 401 es el resultado bueno. Si cargaste tus credenciales, los pasos de
+              «Login» sí las usan para pedirle el token a IOL, sin guardar la sesión ni mostrarlas.
             </p>
           </div>
         )}
