@@ -1,0 +1,368 @@
+/**
+ * Conexión opcional con la API de InvertirOnline (IOL).
+ *
+ * Verificado el 2026-08-05: la API manda `access-control-allow-origin: *` y
+ * responde el preflight OPTIONS permitiendo `authorization` y `content-type`,
+ * así que se puede consumir directo desde el navegador sin proxy propio.
+ *
+ * DECISIONES DE SEGURIDAD (a propósito, no las relajes sin pensarlo):
+ *
+ * 1. La contraseña se usa UNA sola vez para pedir el token y no se guarda en
+ *    ningún lado: ni localStorage, ni sessionStorage, ni estado persistido.
+ * 2. Los tokens viven por defecto en sessionStorage, así que se borran al
+ *    cerrar la pestaña. "Recordar sesión" guarda SÓLO el refresh_token en
+ *    localStorage, nunca la contraseña.
+ * 3. Este módulo es de LECTURA. No implementa ningún endpoint de operar
+ *    (/api/v2/operar/*). No los agregues acá: una app estática no es el lugar
+ *    para tener capacidad de mandar órdenes.
+ */
+
+const BASE = 'https://api.invertironline.com'
+
+const K_ACCESS = 'pb.iol.access'
+const K_REFRESH = 'pb.iol.refresh'
+const K_EXPIRA = 'pb.iol.expira'
+const K_USUARIO = 'pb.iol.usuario'
+const K_RECORDAR = 'pb.iol.recordar'
+
+export interface EstadoIOL {
+  conectado: boolean
+  usuario?: string
+  expira?: number
+  recordar: boolean
+}
+
+function leer(clave: string): string | null {
+  return sessionStorage.getItem(clave) ?? localStorage.getItem(clave)
+}
+
+function guardarTokens(
+  access: string,
+  refresh: string | undefined,
+  expiraEnSeg: number,
+  recordar: boolean,
+) {
+  const expira = Date.now() + Math.max(0, expiraEnSeg - 60) * 1000
+  sessionStorage.setItem(K_ACCESS, access)
+  sessionStorage.setItem(K_EXPIRA, String(expira))
+  if (refresh) sessionStorage.setItem(K_REFRESH, refresh)
+
+  if (recordar && refresh) {
+    // Sólo el refresh token. Nunca la contraseña.
+    localStorage.setItem(K_REFRESH, refresh)
+    localStorage.setItem(K_RECORDAR, '1')
+  }
+}
+
+export function iolLimpiarSesion() {
+  for (const k of [K_ACCESS, K_REFRESH, K_EXPIRA, K_USUARIO]) {
+    sessionStorage.removeItem(k)
+    localStorage.removeItem(k)
+  }
+  localStorage.removeItem(K_RECORDAR)
+}
+
+export function iolEstado(): EstadoIOL {
+  const access = leer(K_ACCESS)
+  const expira = Number(leer(K_EXPIRA) ?? 0)
+  return {
+    conectado: !!access && Date.now() < expira,
+    usuario: leer(K_USUARIO) ?? undefined,
+    expira: expira || undefined,
+    recordar: localStorage.getItem(K_RECORDAR) === '1',
+  }
+}
+
+/** Hay credenciales usables (token vivo o refresh token guardado). */
+export function iolSesionActiva(): boolean {
+  return iolEstado().conectado || !!leer(K_REFRESH)
+}
+
+interface RespuestaToken {
+  access_token?: string
+  refresh_token?: string
+  expires_in?: number
+  error?: string
+  error_description?: string
+}
+
+async function pedirToken(cuerpo: URLSearchParams): Promise<RespuestaToken> {
+  const r = await fetch(`${BASE}/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: cuerpo.toString(),
+  })
+  let json: RespuestaToken = {}
+  try {
+    json = (await r.json()) as RespuestaToken
+  } catch {
+    /* respuesta sin cuerpo */
+  }
+  if (!r.ok || !json.access_token) {
+    const detalle = json.error_description || json.error || `HTTP ${r.status}`
+    throw new Error(
+      r.status === 400 || r.status === 401
+        ? `IOL rechazó las credenciales (${detalle}).`
+        : `No se pudo autenticar contra IOL: ${detalle}`,
+    )
+  }
+  return json
+}
+
+/**
+ * Inicia sesión. `password` se consume acá y se descarta: no vuelve al store
+ * ni se persiste.
+ */
+export async function iolLogin(
+  usuario: string,
+  password: string,
+  recordar = false,
+): Promise<void> {
+  const cuerpo = new URLSearchParams({
+    username: usuario,
+    password,
+    grant_type: 'password',
+  })
+  const json = await pedirToken(cuerpo)
+  guardarTokens(json.access_token!, json.refresh_token, json.expires_in ?? 900, recordar)
+  sessionStorage.setItem(K_USUARIO, usuario)
+  if (recordar) localStorage.setItem(K_USUARIO, usuario)
+}
+
+async function refrescar(): Promise<string | undefined> {
+  const refresh = leer(K_REFRESH)
+  if (!refresh) return undefined
+  try {
+    const json = await pedirToken(
+      new URLSearchParams({ refresh_token: refresh, grant_type: 'refresh_token' }),
+    )
+    guardarTokens(
+      json.access_token!,
+      json.refresh_token ?? refresh,
+      json.expires_in ?? 900,
+      localStorage.getItem(K_RECORDAR) === '1',
+    )
+    return json.access_token
+  } catch {
+    iolLimpiarSesion()
+    return undefined
+  }
+}
+
+async function tokenVigente(): Promise<string | undefined> {
+  const access = leer(K_ACCESS)
+  const expira = Number(leer(K_EXPIRA) ?? 0)
+  if (access && Date.now() < expira) return access
+  return refrescar()
+}
+
+/** GET autenticado contra la API v2. Sólo lectura. */
+async function iolGet<T>(path: string): Promise<T> {
+  let token = await tokenVigente()
+  if (!token) throw new Error('No hay sesión de IOL activa.')
+
+  const pedir = (t: string) =>
+    fetch(`${BASE}${path}`, {
+      headers: { Authorization: `Bearer ${t}`, Accept: 'application/json' },
+    })
+
+  let r = await pedir(token)
+  if (r.status === 401) {
+    token = await refrescar()
+    if (!token) throw new Error('La sesión de IOL expiró. Volvé a conectarte.')
+    r = await pedir(token)
+  }
+  if (!r.ok) throw new Error(`IOL respondió ${r.status} en ${path}`)
+  return (await r.json()) as T
+}
+
+/* ------------------------------------------------------------------ */
+/* Cotizaciones                                                       */
+/* ------------------------------------------------------------------ */
+
+type Tabla = Record<string, { c: number; pct: number }>
+
+/** El endpoint devuelve `{ titulos: [...] }` en algunas versiones y un array
+ *  pelado en otras: acepto las dos formas. */
+function filasDePanel(resp: unknown): Array<Record<string, unknown>> {
+  if (Array.isArray(resp)) return resp as Array<Record<string, unknown>>
+  if (resp && typeof resp === 'object') {
+    const t = (resp as { titulos?: unknown }).titulos
+    if (Array.isArray(t)) return t as Array<Record<string, unknown>>
+  }
+  return []
+}
+
+function num(v: unknown): number | undefined {
+  const n = typeof v === 'string' ? Number(v) : v
+  return typeof n === 'number' && Number.isFinite(n) ? n : undefined
+}
+
+function aTablaIOL(resp: unknown): Tabla {
+  const out: Tabla = {}
+  for (const fila of filasDePanel(resp)) {
+    const simbolo = String(fila.simbolo ?? fila.Simbolo ?? '').trim().toUpperCase()
+    if (!simbolo) continue
+    const c =
+      num(fila.ultimoPrecio) ??
+      num(fila.UltimoPrecio) ??
+      num(fila.cierreAnterior) ??
+      num(fila.precioPromedio)
+    if (!c || c <= 0) continue
+    out[simbolo] = {
+      c,
+      pct: num(fila.variacionPorcentual) ?? num(fila.variacion) ?? 0,
+    }
+  }
+  return out
+}
+
+const PANELES = {
+  cedears: 'cedears',
+  acciones: 'acciones',
+  bonos: 'titulosPublicos',
+} as const
+
+export async function iolCotizacionesPorPanel(): Promise<{
+  cedears: Tabla
+  acciones: Tabla
+  bonos: Tabla
+}> {
+  const pedir = async (instrumento: string) => {
+    try {
+      return aTablaIOL(
+        await iolGet<unknown>(`/api/v2/Cotizaciones/${instrumento}/argentina/Todos`),
+      )
+    } catch {
+      return {}
+    }
+  }
+  const [cedears, acciones, bonos] = await Promise.all([
+    pedir(PANELES.cedears),
+    pedir(PANELES.acciones),
+    pedir(PANELES.bonos),
+  ])
+  return { cedears, acciones, bonos }
+}
+
+/* ------------------------------------------------------------------ */
+/* Cuenta: tenencias, saldos e historial                              */
+/* ------------------------------------------------------------------ */
+
+export interface ActivoIOL {
+  simbolo: string
+  descripcion?: string
+  cantidad?: number
+  ppc?: number
+  ultimoPrecio?: number
+  valorizado?: number
+  moneda?: string
+  tipo?: string
+  mercado?: string
+  variacionDiaria?: number
+}
+
+export async function iolPortafolio(
+  pais: 'argentina' | 'estados_Unidos' = 'argentina',
+): Promise<ActivoIOL[]> {
+  const resp = await iolGet<{ activos?: Array<Record<string, unknown>> }>(
+    `/api/v2/portafolio/${pais}`,
+  )
+  const activos = Array.isArray(resp?.activos) ? resp.activos : []
+  return activos.map((a) => {
+    const titulo = (a.titulo ?? {}) as Record<string, unknown>
+    return {
+      simbolo: String(titulo.simbolo ?? a.simbolo ?? '').trim().toUpperCase(),
+      descripcion: (titulo.descripcion ?? a.descripcion) as string | undefined,
+      cantidad: num(a.cantidad),
+      ppc: num(a.ppc),
+      ultimoPrecio: num(a.ultimoPrecio),
+      valorizado: num(a.valorizado),
+      moneda: (titulo.moneda ?? a.moneda) as string | undefined,
+      tipo: (titulo.tipo ?? a.tipo) as string | undefined,
+      mercado: (titulo.mercado ?? a.mercado) as string | undefined,
+      variacionDiaria: num(a.variacionDiaria),
+    }
+  })
+}
+
+export interface SaldoIOL {
+  moneda: string
+  disponible?: number
+  saldo?: number
+  total?: number
+  titulosValorizados?: number
+}
+
+export async function iolEstadoCuenta(): Promise<SaldoIOL[]> {
+  const resp = await iolGet<{ cuentas?: Array<Record<string, unknown>> }>(
+    '/api/v2/estadocuenta',
+  )
+  const cuentas = Array.isArray(resp?.cuentas) ? resp.cuentas : []
+  return cuentas.map((c) => ({
+    moneda: String(c.moneda ?? '').trim(),
+    disponible: num(c.disponible),
+    saldo: num(c.saldo),
+    total: num(c.total),
+    titulosValorizados: num(c.titulosValorizados),
+  }))
+}
+
+export interface OperacionIOL {
+  numero?: number
+  fechaOrden?: string
+  fechaOperada?: string
+  tipo?: string
+  estado?: string
+  simbolo?: string
+  mercado?: string
+  moneda?: string
+  cantidadOperada?: number
+  precioOperado?: number
+  montoOperado?: number
+  cantidad?: number
+  precio?: number
+  monto?: number
+  /** JSON original, para poder ajustar el mapeo si IOL cambia los campos. */
+  crudo?: unknown
+}
+
+/**
+ * Historial de operaciones terminadas entre dos fechas (ISO yyyy-mm-dd).
+ *
+ * OJO: no pude verificar contra la cuenta real la forma exacta de la respuesta
+ * (hace falta credenciales), así que el mapeo es defensivo y la pantalla de
+ * importación muestra el JSON crudo de la primera fila para poder corregirlo.
+ */
+export async function iolOperaciones(
+  desde: string,
+  hasta: string,
+): Promise<OperacionIOL[]> {
+  const qs = new URLSearchParams({
+    'filtro.estado': 'terminadas',
+    'filtro.fechaDesde': desde,
+    'filtro.fechaHasta': hasta,
+  })
+  const resp = await iolGet<unknown>(`/api/v2/operaciones?${qs.toString()}`)
+  const filas = Array.isArray(resp)
+    ? (resp as Array<Record<string, unknown>>)
+    : filasDePanel(resp)
+
+  return filas.map((o) => ({
+    numero: num(o.numero),
+    fechaOrden: o.fechaOrden as string | undefined,
+    fechaOperada: o.fechaOperada as string | undefined,
+    tipo: o.tipo as string | undefined,
+    estado: o.estado as string | undefined,
+    simbolo: o.simbolo as string | undefined,
+    mercado: o.mercado as string | undefined,
+    moneda: o.moneda as string | undefined,
+    cantidadOperada: num(o.cantidadOperada),
+    precioOperado: num(o.precioOperado),
+    montoOperado: num(o.montoOperado),
+    cantidad: num(o.cantidad),
+    precio: num(o.precio),
+    monto: num(o.monto),
+    crudo: o,
+  }))
+}

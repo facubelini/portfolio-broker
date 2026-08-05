@@ -1,0 +1,136 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-fondo: #0a0e17;
+  --color-panel: #111725;
+  --color-panel2: #171f31;
+  --color-borde: #232d44;
+  --color-texto: #e6ebf5;
+  --color-tenue: #8b97ad;
+  --color-acento: #38bdf8;
+  --color-verde: #34d399;
+  --color-rojo: #f87171;
+  --color-ambar: #fbbf24;
+}
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    background:
+      radial-gradient(900px 500px at 15% -10%, #16233c 0%, transparent 60%),
+      radial-gradient(700px 400px at 95% 0%, #1a1630 0%, transparent 55%),
+      var(--color-fondo);
+    background-attachment: fixed;
+    color: var(--color-texto);
+    font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Números tabulares en todo lo que sea plata: las columnas quedan alineadas. */
+  .num {
+    font-variant-numeric: tabular-nums;
+    font-feature-settings: 'tnum';
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #2a3550;
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3a4870;
+    background-clip: content-box;
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font: inherit;
+  }
+
+  input[type='number']::-webkit-outer-spin-button,
+  input[type='number']::-webkit-inner-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-acento);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .panel {
+    background: color-mix(in oklab, var(--color-panel) 88%, transparent);
+    border: 1px solid var(--color-borde);
+    border-radius: 0.875rem;
+  }
+
+  .campo {
+    width: 100%;
+    background: var(--color-fondo);
+    border: 1px solid var(--color-borde);
+    border-radius: 0.5rem;
+    padding: 0.5rem 0.7rem;
+    font-size: 0.875rem;
+    color: var(--color-texto);
+    transition: border-color 0.15s;
+  }
+  .campo:hover {
+    border-color: #33405f;
+  }
+  .campo::placeholder {
+    color: #5b6780;
+  }
+
+  .etiqueta {
+    display: block;
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--color-tenue);
+    margin-bottom: 0.3rem;
+    font-weight: 600;
+  }
+
+  .th {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: var(--color-panel2);
+    font-size: 0.6875rem;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--color-tenue);
+    font-weight: 600;
+    padding: 0.6rem 0.75rem;
+    text-align: left;
+    white-space: nowrap;
+    border-bottom: 1px solid var(--color-borde);
+  }
+
+  .td {
+    padding: 0.55rem 0.75rem;
+    font-size: 0.875rem;
+    border-bottom: 1px solid color-mix(in oklab, var(--color-borde) 55%, transparent);
+    white-space: nowrap;
+  }
+
+  .fila:hover .td {
+    background: color-mix(in oklab, var(--color-panel2) 60%, transparent);
+  }
+}

@@ -1,0 +1,207 @@
+import { useState } from 'react'
+import { Aviso, Boton, Panel } from '../components/ui'
+import {
+  iolEstado,
+  iolLimpiarSesion,
+  iolLogin,
+  iolOperaciones,
+  iolPortafolio,
+  type ActivoIOL,
+  type OperacionIOL,
+} from '../lib/iol'
+import { hoyISO } from '../lib/num'
+
+interface Props {
+  onOperaciones: (ops: OperacionIOL[]) => void
+  onPortafolio: (activos: ActivoIOL[]) => void
+}
+
+export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
+  const [estado, setEstado] = useState(iolEstado)
+  const [usuario, setUsuario] = useState(estado.usuario ?? '')
+  const [password, setPassword] = useState('')
+  const [recordar, setRecordar] = useState(estado.recordar)
+  const [ocupado, setOcupado] = useState<string | null>(null)
+  const [error, setError] = useState<string | undefined>()
+  const [ok, setOk] = useState<string | undefined>()
+  const [desde, setDesde] = useState('2024-01-01')
+  const [hasta, setHasta] = useState(hoyISO())
+
+  const conectar = async () => {
+    setError(undefined)
+    setOk(undefined)
+    if (!usuario.trim() || !password) {
+      setError('Completá usuario y contraseña de IOL.')
+      return
+    }
+    setOcupado('conectando')
+    try {
+      await iolLogin(usuario.trim(), password, recordar)
+      // La contraseña se descarta del estado en cuanto se obtuvo el token.
+      setPassword('')
+      setEstado(iolEstado())
+      setOk('Conectado a IOL.')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo conectar a IOL.')
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  const desconectar = () => {
+    iolLimpiarSesion()
+    setEstado(iolEstado())
+    setPassword('')
+    setOk('Sesión de IOL cerrada.')
+  }
+
+  const traerOperaciones = async () => {
+    setError(undefined)
+    setOk(undefined)
+    setOcupado('operaciones')
+    try {
+      const ops = await iolOperaciones(desde, hasta)
+      onOperaciones(ops)
+      setOk(`IOL devolvió ${ops.length} operación(es) entre ${desde} y ${hasta}.`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error trayendo operaciones.')
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  const traerPortafolio = async () => {
+    setError(undefined)
+    setOk(undefined)
+    setOcupado('portafolio')
+    try {
+      const [ar, us] = await Promise.all([
+        iolPortafolio('argentina'),
+        iolPortafolio('estados_Unidos').catch(() => [] as ActivoIOL[]),
+      ])
+      const activos = [...ar, ...us]
+      onPortafolio(activos)
+      setOk(`IOL devolvió ${activos.length} tenencia(s).`)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error trayendo tenencias.')
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  return (
+    <Panel
+      titulo="Conectar con InvertirOnline"
+      descripcion="Opcional. Trae tus operaciones y tenencias directo de la cuenta, sin CSV."
+    >
+      <div className="space-y-3 p-4">
+        <Aviso tono="alerta">
+          <strong>Leé esto antes de conectar.</strong> IOL sólo permite autenticarse con tu usuario y
+          contraseña de la cuenta (no tiene API keys de sólo lectura). Esta app usa la contraseña una
+          única vez para pedir el token y <strong>no la guarda en ningún lado</strong>. Los tokens
+          quedan en <code>sessionStorage</code>, así que se borran al cerrar la pestaña. Con
+          «recordar sesión» se guarda sólo el <em>refresh token</em>, nunca la contraseña. La app es
+          de lectura: no implementa ningún endpoint para operar. Aun así, si no te sentís cómodo
+          poniendo la clave de tu broker en una web, usá la importación por CSV: hace lo mismo.
+        </Aviso>
+
+        {estado.conectado ? (
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <span className="inline-flex items-center gap-1.5 text-[var(--color-verde)]">
+                <span className="size-2 rounded-full bg-[var(--color-verde)]" />
+                Conectado{estado.usuario ? ` como ${estado.usuario}` : ''}
+              </span>
+              <Boton variante="fantasma" onClick={desconectar} className="ml-auto">
+                Desconectar
+              </Boton>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+              <label>
+                <span className="etiqueta">Operaciones desde</span>
+                <input
+                  type="date"
+                  className="campo"
+                  value={desde}
+                  onChange={(e) => setDesde(e.target.value)}
+                />
+              </label>
+              <label>
+                <span className="etiqueta">Hasta</span>
+                <input
+                  type="date"
+                  className="campo"
+                  value={hasta}
+                  onChange={(e) => setHasta(e.target.value)}
+                />
+              </label>
+              <div className="flex items-end">
+                <Boton
+                  variante="primario"
+                  onClick={() => void traerOperaciones()}
+                  disabled={!!ocupado}
+                  className="w-full"
+                >
+                  {ocupado === 'operaciones' ? 'Trayendo…' : 'Traer operaciones'}
+                </Boton>
+              </div>
+            </div>
+
+            <Boton
+              variante="neutro"
+              onClick={() => void traerPortafolio()}
+              disabled={!!ocupado}
+            >
+              {ocupado === 'portafolio' ? 'Trayendo…' : 'Traer tenencias actuales'}
+            </Boton>
+          </>
+        ) : (
+          <form
+            className="grid gap-3 sm:grid-cols-2"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void conectar()
+            }}
+          >
+            <label>
+              <span className="etiqueta">Usuario de IOL</span>
+              <input
+                className="campo"
+                autoComplete="username"
+                value={usuario}
+                onChange={(e) => setUsuario(e.target.value)}
+              />
+            </label>
+            <label>
+              <span className="etiqueta">Contraseña</span>
+              <input
+                type="password"
+                className="campo"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </label>
+            <label className="flex items-center gap-2 text-xs text-[var(--color-tenue)]">
+              <input
+                type="checkbox"
+                checked={recordar}
+                onChange={(e) => setRecordar(e.target.checked)}
+              />
+              Recordar sesión en este navegador (guarda sólo el refresh token)
+            </label>
+            <div className="flex items-end justify-end">
+              <Boton variante="primario" type="submit" disabled={!!ocupado}>
+                {ocupado === 'conectando' ? 'Conectando…' : 'Conectar'}
+              </Boton>
+            </div>
+          </form>
+        )}
+
+        {error && <Aviso tono="error">{error}</Aviso>}
+        {ok && <Aviso tono="ok">{ok}</Aviso>}
+      </div>
+    </Panel>
+  )
+}
