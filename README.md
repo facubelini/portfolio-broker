@@ -43,29 +43,45 @@ Estas son las que definen los números, y todas están cubiertas por pruebas:
 
 ## Conectar con IOL
 
-⚠️ **Estado: en verificación.** La API de IOL (`api.invertironline.com`) responde el preflight
-`OPTIONS` y manda `access-control-allow-origin: *`… **pero sólo en las respuestas de error.** Medido
-el 2026-08-05:
+**Sólo funciona corriendo la app en tu máquina.** En la versión publicada no, y la razón no es
+arreglable desde acá.
 
-| Respuesta | `access-control-allow-origin` |
-| --- | --- |
-| `401` en `/token` y en `/api/v2/*` | sí |
-| `404` en `/api/v2/*` | sí |
-| `405`, `301` | sí |
-| `200` (`/`, `/help`) | **no** |
+`api.invertironline.com` responde el preflight `OPTIONS` y manda `access-control-allow-origin`…
+**pero sólo en las respuestas de error.** Comprobado desde el navegador el 2026-08-06, mismo host y
+misma página:
 
-Si el patrón se confirma también para los `200` de `/api/v2` y de `/token`, entonces desde una web
-estática **el login no se puede completar**: con credenciales inválidas el canal se ve perfecto, y
-justo cuando el login sale bien el navegador bloquea la respuesta y el token nunca llega. El síntoma
-es un `Failed to fetch` que parece un problema de credenciales y no lo es.
+| Pedido | Header | Resultado en el browser |
+| --- | --- | --- |
+| `GET /api/v2` → `404` | sí | se lee bien |
+| `GET /` → `200` | **no** | **`Failed to fetch`** |
 
-Para distinguirlo hay un botón **«Probar conexión»** en el formulario: prueba por capas con
-credenciales inventadas y, si cargaste las tuyas, repite el login en `mode: 'no-cors'`. Si en modo
-normal falla y sin control de CORS no, está confirmado que el problema es el header de la respuesta y
-no la red ni las credenciales.
+Es el patrón de OWIN/ASP.NET, donde el header lo agrega el handler de errores y no el camino feliz.
+La consecuencia es una trampa de diagnóstico: con credenciales inválidas todo anda (el `401` se lee),
+y el login se corta **justo cuando sale bien**, porque el `200` con el token viene sin el header. El
+síntoma es un `Failed to fetch` que parece de red o de credenciales y no es ninguna de las dos.
 
-En ese caso las opciones son un intermediario propio que agregue el header (con el costo de que la
-contraseña pasa por ahí) o la importación por CSV, que cubre lo mismo y no depende de nada de esto.
+### La solución: proxy local
+
+Con `npm run dev`, el dev server expone `/iol` → `api.invertironline.com` (ver `vite.config.ts`). El
+pedido deja de ser cross-origin —el navegador habla con el dev server y es Node quien llama a IOL,
+donde CORS no existe— y el login se completa. Verificado: el mismo `200` que el browser bloqueaba se
+lee entero a través del proxy.
+
+La contraseña **no sale de tu máquina** más que hacia IOL: el proxy es tuyo, no hay intermediario de
+terceros. `src/lib/iol.ts` elige la base según `import.meta.env.DEV`, así que el modo se activa solo.
+
+```bash
+npm run dev
+```
+
+### Diagnóstico incorporado
+
+El botón **«Probar conexión»** prueba por capas con credenciales inventadas y, si cargaste las tuyas,
+repite el login en `mode: 'no-cors'`. Y si el login falla, `iolLogin` corre esa comprobación **solo**
+antes de mostrar el error, para no mandarte a revisar extensiones y VPNs cuando el problema es de
+IOL. Con proxy esos pasos se saltean, porque ahí un fallo sí es de credenciales.
+
+Si preferís no usar la API, la **importación por CSV** cubre lo mismo y no depende de nada de esto.
 
 El único método de autenticación que ofrece es OAuth2 *password grant*: usuario y contraseña de la
 cuenta. **No hay API keys de sólo lectura.** Por eso:

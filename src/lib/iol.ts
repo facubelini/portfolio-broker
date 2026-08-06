@@ -29,7 +29,14 @@
  *    para tener capacidad de mandar órdenes.
  */
 
-const BASE = 'https://api.invertironline.com'
+/**
+ * Con `npm run dev` pegamos contra el proxy del dev server (ver `vite.config.ts`),
+ * que es el único modo en que el login llega a completarse. En el build publicado
+ * no hay proxy posible, así que apuntamos directo a IOL sabiendo que la respuesta
+ * exitosa va a quedar bloqueada; `iolLogin` lo detecta y lo explica.
+ */
+export const IOL_POR_PROXY = import.meta.env.DEV
+const BASE = IOL_POR_PROXY ? '/iol' : 'https://api.invertironline.com'
 
 const K_ACCESS = 'pb.iol.access'
 const K_REFRESH = 'pb.iol.refresh'
@@ -130,9 +137,10 @@ export class ErrorCorsIOL extends Error {
       'El login llegó bien a IOL, pero el navegador bloqueó la respuesta: IOL no manda el header ' +
         'access-control-allow-origin cuando el login sale bien (sí lo manda cuando falla). ' +
         'Por eso probar con credenciales inválidas da 401 sin problema y con las tuyas se corta. ' +
-        'No es tu usuario, tu contraseña, ni tu red, y no se puede sortear desde una web estática: ' +
-        'el token nunca llega a la página. Usá la importación por CSV, que hace lo mismo sin depender ' +
-        'de la API.',
+        'No es tu usuario, tu contraseña, ni tu red. Desde una web publicada no se puede sortear. ' +
+        'Para usar la API, corré la app en tu máquina con "npm run dev" y entrá por localhost:5181: ' +
+        'ahí los pedidos pasan por un proxy local y el login funciona. Si no, la importación por CSV ' +
+        'cubre lo mismo.',
     )
     this.name = 'ErrorCorsIOL'
   }
@@ -151,6 +159,10 @@ export class ErrorCorsIOL extends Error {
  * credenciales equivocadas devuelven un 401 perfectamente legible.
  */
 async function explicarFalloDeRed(cuerpo: URLSearchParams, original: ErrorRedIOL): Promise<Error> {
+  // Por el proxy el pedido es del mismo origen y CORS no interviene, así que un
+  // fallo acá es de red de verdad (o el dev server se cayó).
+  if (IOL_POR_PROXY) return original
+
   try {
     await fetch(`${BASE}/token`, {
       method: 'POST',
@@ -426,7 +438,19 @@ export async function iolDiagnosticoLogin(
     })
   }
 
-  // 3) La prueba decisiva: misma request, sin control de CORS.
+  // 3) La prueba decisiva: misma request, sin control de CORS. Sólo tiene
+  //    sentido sin proxy; con proxy el pedido ya es del mismo origen.
+  if (IOL_POR_PROXY) {
+    pasos.push({
+      paso: 'Control de CORS',
+      ok: true,
+      detalle:
+        'No aplica: estás en modo local y los pedidos van por el proxy del dev server, así que ' +
+        'nunca son cross-origin. Si el login falla acá, el problema sí está en las credenciales.',
+    })
+    return pasos
+  }
+
   try {
     await fetch(`${BASE}/token`, {
       method: 'POST',

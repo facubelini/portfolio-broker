@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Aviso, Boton, Panel } from '../components/ui'
 import {
   ErrorCorsIOL,
+  IOL_POR_PROXY,
   iolDiagnostico,
   iolDiagnosticoLogin,
   iolEstado,
@@ -120,6 +121,29 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
       descripcion="Opcional. Trae tus operaciones y tenencias directo de la cuenta, sin CSV."
     >
       <div className="space-y-3 p-4">
+        {IOL_POR_PROXY ? (
+          <Aviso tono="ok">
+            <strong>Modo local: la conexión con IOL funciona acá.</strong> Los pedidos van por el
+            proxy del dev server, así que dejan de ser cross-origin y el navegador ya no bloquea la
+            respuesta. Tu contraseña no sale de esta máquina más que hacia IOL: no hay ningún
+            intermediario de terceros.
+          </Aviso>
+        ) : (
+          <Aviso tono="alerta">
+            <strong>Acá la conexión con IOL no va a funcionar, y no es tu culpa.</strong> IOL manda
+            el header <code>access-control-allow-origin</code> en las respuestas de error pero no en
+            las exitosas, así que el navegador deja pasar el rechazo y bloquea el login cuando sale
+            bien. El token nunca llega a la página. Desde una web publicada no hay forma de
+            sortearlo.
+            <br />
+            <br />
+            Para usar la API, corré la app en tu máquina —{' '}
+            <code>npm run dev</code> — y entrá por <code>localhost:5181</code>: ahí el pedido pasa
+            por un proxy local y funciona. Si no, usá la{' '}
+            <strong>importación por CSV</strong>, que cubre lo mismo.
+          </Aviso>
+        )}
+
         <Aviso tono="alerta">
           <strong>Leé esto antes de conectar.</strong> IOL sólo permite autenticarse con tu usuario y
           contraseña de la cuenta (no tiene API keys de sólo lectura). Esta app usa la contraseña una
@@ -249,9 +273,13 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
               navegador no puede leer la respuesta.
             </p>
             <p className="mt-2 text-[var(--color-suave)]">
-              El camino que sí funciona es el de arriba:{' '}
-              <strong className="text-[var(--color-texto)]">importar los CSV del broker</strong>.
-              Cubre lo mismo — movimientos y tenencias — y ya está probado con tus datos.
+              Tenés dos caminos.{' '}
+              <strong className="text-[var(--color-texto)]">Correr la app en tu máquina</strong> —
+              <code className="mx-1">npm run dev</code>y entrar por{' '}
+              <code>localhost:5181</code>: ahí los pedidos pasan por un proxy local, dejan de ser
+              cross-origin y el login funciona. O{' '}
+              <strong className="text-[var(--color-texto)]">importar los CSV del broker</strong>, que
+              cubre lo mismo y ya está probado con tus datos.
             </p>
           </div>
         )}
