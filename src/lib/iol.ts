@@ -1,9 +1,21 @@
 /**
  * Conexión opcional con la API de InvertirOnline (IOL).
  *
- * Verificado el 2026-08-05: la API manda `access-control-allow-origin: *` y
- * responde el preflight OPTIONS permitiendo `authorization` y `content-type`,
- * así que se puede consumir directo desde el navegador sin proxy propio.
+ * OJO CON EL CORS. La API responde el preflight OPTIONS y manda
+ * `access-control-allow-origin: *`, pero medido el 2026-08-05 lo manda sólo en
+ * las respuestas de ERROR (401, 404, 405, 301). En los 200 que se pueden probar
+ * sin credenciales (`/`, `/help`) el header no aparece. Es el patrón típico de
+ * OWIN/ASP.NET, donde el header lo agrega el handler de errores y no el camino
+ * feliz.
+ *
+ * La consecuencia es contraintuitiva y cuesta diagnosticar: con credenciales
+ * inválidas todo anda (el 401 se lee bien) y el login falla justo cuando sale
+ * bien, porque el navegador bloquea el 200. Se ve como un "Failed to fetch" que
+ * parece de red o de credenciales, y no es ninguna de las dos.
+ *
+ * Por eso `iolLogin` no se limita a propagar el error: cuando el fetch no
+ * completa, repite el pedido en `mode: 'no-cors'` para distinguir un bloqueo de
+ * red real de este problema, y recién ahí decide qué contarle al usuario.
  *
  * DECISIONES DE SEGURIDAD (a propósito, no las relajes sin pensarlo):
  *
@@ -96,15 +108,60 @@ export class ErrorRedIOL extends Error {
 
   constructor(causaOriginal: string) {
     super(
-      'No se pudo llegar a la API de IOL: el navegador cortó la conexión antes de recibir respuesta ' +
+      'No se pudo llegar a la API de IOL: el pedido no salió del navegador ' +
         `(${causaOriginal}). No es un problema de usuario o contraseña. ` +
-        'Las causas habituales son una extensión que bloquea pedidos (adblock, antitracking, ' +
-        'privacidad), una VPN o proxy de red, un antivirus que inspecciona HTTPS, o que Cloudflare ' +
-        'esté desafiando a tu navegador. Probá el botón "Probar conexión" para ver el detalle.',
+        'Algo lo está bloqueando antes de llegar a la red: una extensión (adblock, antitracking), ' +
+        'una VPN o proxy, o un antivirus que inspecciona HTTPS. Probá en una ventana de incógnito ' +
+        'con las extensiones desactivadas.',
     )
     this.name = 'ErrorRedIOL'
     this.causaOriginal = causaOriginal
   }
+}
+
+/**
+ * El pedido llega a IOL y vuelve, pero el navegador no deja leer la respuesta
+ * porque le falta el header de CORS. No hay nada que arreglar del lado de la
+ * app: es cómo responde IOL.
+ */
+export class ErrorCorsIOL extends Error {
+  constructor() {
+    super(
+      'El login llegó bien a IOL, pero el navegador bloqueó la respuesta: IOL no manda el header ' +
+        'access-control-allow-origin cuando el login sale bien (sí lo manda cuando falla). ' +
+        'Por eso probar con credenciales inválidas da 401 sin problema y con las tuyas se corta. ' +
+        'No es tu usuario, tu contraseña, ni tu red, y no se puede sortear desde una web estática: ' +
+        'el token nunca llega a la página. Usá la importación por CSV, que hace lo mismo sin depender ' +
+        'de la API.',
+    )
+    this.name = 'ErrorCorsIOL'
+  }
+}
+
+/**
+ * Distingue las dos causas de un fetch que no completa: que el pedido no salga,
+ * o que salga y vuelva sin el header que habilita leerlo.
+ *
+ * En `mode: 'no-cors'` el navegador manda la request igual y devuelve una
+ * respuesta opaca sin revisar CORS. Si el pedido normal explota y este no, la
+ * request llegó bien y lo que falla es el header de la respuesta.
+ *
+ * Reintenta el login una vez. Sólo se llega acá cuando la respuesta no se pudo
+ * leer, que es justamente el caso en que el login habría salido bien: unas
+ * credenciales equivocadas devuelven un 401 perfectamente legible.
+ */
+async function explicarFalloDeRed(cuerpo: URLSearchParams, original: ErrorRedIOL): Promise<Error> {
+  try {
+    await fetch(`${BASE}/token`, {
+      method: 'POST',
+      mode: 'no-cors',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: cuerpo.toString(),
+    })
+  } catch {
+    return original
+  }
+  return new ErrorCorsIOL()
 }
 
 async function fetchIOL(url: string, init?: RequestInit): Promise<Response> {
@@ -153,7 +210,17 @@ export async function iolLogin(
     password,
     grant_type: 'password',
   })
-  const json = await pedirToken(cuerpo)
+
+  let json: RespuestaToken
+  try {
+    json = await pedirToken(cuerpo)
+  } catch (e) {
+    // Un fetch que no completa no dice por qué. Averiguarlo acá evita mandar al
+    // usuario a buscar extensiones y VPNs cuando el problema es de IOL.
+    if (e instanceof ErrorRedIOL) throw await explicarFalloDeRed(cuerpo, e)
+    throw e
+  }
+
   guardarTokens(json.access_token!, json.refresh_token, json.expires_in ?? 900, recordar)
   sessionStorage.setItem(K_USUARIO, usuario)
   if (recordar) localStorage.setItem(K_USUARIO, usuario)

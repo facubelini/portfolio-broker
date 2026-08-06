@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Aviso, Boton, Panel } from '../components/ui'
 import {
+  ErrorCorsIOL,
   iolDiagnostico,
   iolDiagnosticoLogin,
   iolEstado,
@@ -26,6 +27,7 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
   const [recordar, setRecordar] = useState(estado.recordar)
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [error, setError] = useState<string | undefined>()
+  const [bloqueoCors, setBloqueoCors] = useState(false)
   const [ok, setOk] = useState<string | undefined>()
   const [desde, setDesde] = useState('2024-01-01')
   const [hasta, setHasta] = useState(hoyISO())
@@ -50,6 +52,7 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
 
   const conectar = async () => {
     setError(undefined)
+    setBloqueoCors(false)
     setOk(undefined)
     if (!usuario.trim() || !password) {
       setError('Completá usuario y contraseña de IOL.')
@@ -64,6 +67,7 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
       setOk('Conectado a IOL.')
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo conectar a IOL.')
+      setBloqueoCors(e instanceof ErrorCorsIOL)
     } finally {
       setOcupado(null)
     }
@@ -234,6 +238,23 @@ export default function ConexionIOL({ onOperaciones, onPortafolio }: Props) {
         )}
 
         {error && <Aviso tono="error">{error}</Aviso>}
+        {bloqueoCors && (
+          <div className="rounded-lg border border-[var(--color-borde)] bg-[var(--color-panel2)] p-3 text-xs leading-relaxed">
+            <p className="mb-2 font-medium text-[var(--color-texto)]">
+              Esto ya está comprobado, no hace falta que pruebes nada más
+            </p>
+            <p className="text-[var(--color-suave)]">
+              La app repitió el login sin control de CORS y el pedido llegó a IOL sin problema. O
+              sea: tu usuario, tu contraseña y tu conexión están bien. Lo único que falla es que el
+              navegador no puede leer la respuesta.
+            </p>
+            <p className="mt-2 text-[var(--color-suave)]">
+              El camino que sí funciona es el de arriba:{' '}
+              <strong className="text-[var(--color-texto)]">importar los CSV del broker</strong>.
+              Cubre lo mismo — movimientos y tenencias — y ya está probado con tus datos.
+            </p>
+          </div>
+        )}
         {ok && <Aviso tono="ok">{ok}</Aviso>}
 
         {diagnostico && (
