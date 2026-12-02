@@ -9,7 +9,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parsearMovimientos, parsearSnapshot } from '../src/lib/brokerCsv'
-import { inferirFactoresPrecio } from '../src/lib/instruments'
+import { inferirFactoresPrecio, parseInstrumento } from '../src/lib/instruments'
 import { parseFecha, parseNum, round } from '../src/lib/num'
 import { calcularCartera } from '../src/lib/portfolio'
 
@@ -230,6 +230,18 @@ if (!existsSync(rutaRep)) {
       )
     }
   }
+}
+
+// Instrumentos sin ticker entre paréntesis o con sufijo (CSV 2024)
+{
+  const gb = parseInstrumento('CUOT.GAINVEST BALANCEADO FCI $ (GBALANC AR)')
+  ok(gb?.ticker === 'GBALANCAR' && gb.tipo === 'FCI', 'FCI con ticker con espacio (GBALANC AR)')
+  const bono = parseInstrumento('BONOS TESORO $ AJ. CER 1,50% V.25/03/24')
+  const bono2 = parseInstrumento('BONOS TESORO $ AJ. CER 1,50% V.25/03/24')
+  ok(!!bono?.ticker && bono.ticker === bono2?.ticker, 'sin ticker: clave sintética estable')
+  const on2 = parseInstrumento('ON EDENOR CL.2 V.22/11/24')
+  const on3 = parseInstrumento('ON EDENOR CL.3 V.22/11/26')
+  ok(on2?.ticker !== on3?.ticker, 'sin ticker: instrumentos distintos no colisionan')
 }
 
 console.log(

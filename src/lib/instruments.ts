@@ -73,6 +73,8 @@ export function parseInstrumento(raw: string | undefined): InstrumentoParseado |
   if (grupos.length) {
     const ultimo = grupos[grupos.length - 1].slice(1, -1).trim().toUpperCase()
     if (/^[A-Z0-9._-]{1,12}$/.test(ultimo)) ticker = ultimo
+    // Algunos FCI traen el código con un sufijo separado: "(GBALANC AR)".
+    else if (/^[A-Z0-9]{3,10} [A-Z]{2}$/.test(ultimo)) ticker = ultimo.replace(' ', '')
   }
 
   // Nombre legible: sin los paréntesis finales que sólo repiten el ticker.
@@ -81,8 +83,9 @@ export function parseInstrumento(raw: string | undefined): InstrumentoParseado |
     const m = /\s*\(([^()]+)\)\s*$/.exec(nombre)
     if (!m) break
     const dentro = m[1].trim().toUpperCase()
-    if (/^[A-Z0-9._-]{1,12}$/.test(dentro)) nombre = nombre.slice(0, m.index)
-    else break
+    if (/^[A-Z0-9._-]{1,12}$/.test(dentro) || /^[A-Z0-9]{3,10} [A-Z]{2}$/.test(dentro)) {
+      nombre = nombre.slice(0, m.index)
+    } else break
   }
   nombre = nombre.replace(/\s+/g, ' ').trim() || (ticker ?? original)
 
@@ -98,7 +101,22 @@ export function parseInstrumento(raw: string | undefined): InstrumentoParseado |
     tipo = 'ACCION'
   }
 
+  // Sin ticker entre paréntesis (bonos CER, ON, algún CEDEAR viejo): se arma una
+  // clave estable a partir del nombre para que la posición no se pierda.
+  if (!ticker) ticker = tickerSintetico(nombre)
+
   return { ticker, nombre, tipo }
+}
+
+/** Clave determinística: 8 caracteres del nombre + 3 de un hash del nombre completo. */
+function tickerSintetico(nombre: string): string {
+  const limpio = nombre
+    .toUpperCase()
+    .replace(/^(CEDEAR|ON|BONOS?)\s+/, '')
+    .replace(/[^A-Z0-9]/g, '')
+  let h = 0
+  for (const c of nombre.toUpperCase()) h = (h * 31 + c.charCodeAt(0)) >>> 0
+  return `${limpio.slice(0, 8)}-${h.toString(36).toUpperCase().slice(0, 3)}`
 }
 
 export function esMonedaValida(v: string | undefined): Moneda {
