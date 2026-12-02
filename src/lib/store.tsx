@@ -19,7 +19,8 @@ import { cotizacionesVacias, traerCotizaciones } from './prices'
 
 const VERSION = 1
 const K_DATOS = 'pb.datos.v1'
-const K_COT = 'pb.cotizaciones.v1'
+const K_SEED = 'pb.seed.v1'
+const K_COT ='pb.cotizaciones.v1'
 
 export interface Datos {
   version: number
@@ -107,6 +108,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [cotizaciones, setCotizaciones] = useState<Cotizaciones>(leerCotizaciones)
   const [cargandoPrecios, setCargandoPrecios] = useState(false)
   const [errorPrecios, setErrorPrecios] = useState<string | undefined>()
+
+  // Precarga local: sólo con `npm run dev`, si existe public/seed-dev.json (ignorado
+  // por git, así que nunca llega al sitio público) y todavía no se cargó una vez.
+  // El flag evita que "Borrar todos" se deshaga solo en la próxima recarga.
+  useEffect(() => {
+    if (!import.meta.env.DEV) return
+    try {
+      if (localStorage.getItem(K_SEED)) return
+    } catch {
+      return
+    }
+    let cancelado = false
+    fetch(`${import.meta.env.BASE_URL}seed-dev.json`)
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(String(r.status)))))
+      .then((t) => {
+        const d = parsearJSON<Partial<Datos>>(t)
+        if (cancelado || !Array.isArray(d.movimientos)) return
+        setDatos((prev) =>
+          prev.movimientos.length
+            ? prev
+            : { ...datosVacios(), ...d, ajustes: { ...datosVacios().ajustes, ...(d.ajustes ?? {}) }, version: VERSION },
+        )
+        try {
+          localStorage.setItem(K_SEED, '1')
+        } catch {
+          /* sin storage: se recarga cada vez, no pasa nada */
+        }
+      })
+      .catch(() => {})
+    return () => {
+      cancelado = true
+    }
+  }, [])
 
   useEffect(() => {
     try {
